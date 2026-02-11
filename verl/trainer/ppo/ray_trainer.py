@@ -538,7 +538,7 @@ class RayPPOTrainer:
         openai_agent=None,
         high_level_tokenizer=None,
         shared_actor=True,
-        mlmt_stage_cfg=None,
+        binac_stage_cfg=None,
     ):
         """Initialize distributed PPO trainer with Ray backend."""
 
@@ -556,8 +556,8 @@ class RayPPOTrainer:
         self.openai_agent = openai_agent
         self.high_level_tokenizer = high_level_tokenizer or tokenizer
         self.shared_actor = shared_actor
-        self.mlmt_cfg = config.get("mlmt_rl", {})
-        self.stage_cfg = mlmt_stage_cfg or {}
+        self.binac_cfg = config.get("binac_rl", {})
+        self.stage_cfg = binac_stage_cfg or {}
         if not self.stage_cfg:
             self.stage_cfg = {"stage_id": 1}
         self.stage_id = int(self.stage_cfg.get("stage_id", 1))
@@ -570,7 +570,7 @@ class RayPPOTrainer:
             "alpha": float(self.stage_cfg.get("alpha", 0.0)),
         }
         self._stage_schedule_idx = 0
-        self.score_mode_cfg = self.mlmt_cfg.get("score_mode", {})
+        self.score_mode_cfg = self.binac_cfg.get("score_mode", {})
         self.score_mode_enabled = bool(self.score_mode_cfg.get("enable", False))
         self.score_stage_tracker = ScoreStageTracker(self.score_mode_cfg.get("stages", [])) if self.score_mode_enabled else None
         self._score_last_logged_stage = None
@@ -579,17 +579,17 @@ class RayPPOTrainer:
                 "[SCoRe] Mode enabled – random on-policy sampling activated "
                 f"(batch_size={self.score_mode_cfg.get('batch_size', config.data.train_batch_size)})"
             )
-        self.mlmt_enabled = bool(self.mlmt_cfg.get("enable", False))
-        self.reg_enabled = bool(self.mlmt_cfg.get("reg_enabled", False))
-        self.reg_lambda = float(self.mlmt_cfg.get("reg_lambda", 0.1))
-        self.reg_gap = int(self.mlmt_cfg.get("reg_gap", 20))
+        self.binac_enabled = bool(self.binac_cfg.get("enable", False))
+        self.reg_enabled = bool(self.binac_cfg.get("reg_enabled", False))
+        self.reg_lambda = float(self.binac_cfg.get("reg_lambda", 0.1))
+        self.reg_gap = int(self.binac_cfg.get("reg_gap", 20))
         self.reg_ref_weights = None
-        self.low_freeze = bool(self.mlmt_cfg.get("low_level", {}).get("freeze", False))
-        self.high_freeze = bool(self.mlmt_cfg.get("high_level", {}).get("freeze", False))
+        self.low_freeze = bool(self.binac_cfg.get("low_level", {}).get("freeze", False))
+        self.high_freeze = bool(self.binac_cfg.get("high_level", {}).get("freeze", False))
         self.value_worker = None
         self.value_cfg = None
-        value_cfg_node = OmegaConf.select(self.config, "mlmt_rl.value_fn")
-        if self.mlmt_enabled and value_cfg_node is not None and not self.reg_enabled:
+        value_cfg_node = OmegaConf.select(self.config, "binac_rl.value_fn")
+        if self.binac_enabled and value_cfg_node is not None and not self.reg_enabled:
             from agent_system.value_function.roberta_worker import RobertaValueWorker
             value_cfg = OmegaConf.to_container(value_cfg_node, resolve=True)
             self.value_cfg = value_cfg
@@ -879,14 +879,14 @@ class RayPPOTrainer:
                 print(f"  Turn 2: r(y2, y*) + {a} * (r(y2) - r(y1)) - {bL} * KL(y2 || ref)")
             print("="*80 + "\n")
 
-        # Priority 2: Hierarchical MLMT-RL
-        elif self.mlmt_enabled:
+        # Priority 2: Hierarchical BiNAC-RL
+        elif self.binac_enabled:
             coeffs = self.stage_coeffs
             stage_idx = self.stage_id
             b1, b2, bL, bH, a = coeffs['beta1'], coeffs['beta2'], coeffs['beta_L'], coeffs['beta_H'], coeffs['alpha']
             
             print(f"\n" + "="*80)
-            print(f"🎯 TRAINING OBJECTIVES [MLMT-RL STAGE {stage_idx}]")
+            print(f"🎯 TRAINING OBJECTIVES [BiNAC-RL STAGE {stage_idx}]")
             print("="*80)
             if stage_idx == 1:
                 print(f"LOW-LEVEL (LL) Solver:")
@@ -910,8 +910,8 @@ class RayPPOTrainer:
                 self._log_training_objectives()
         
         # 2. Advance Hierarchical Stage based on schedule
-        if self.mlmt_enabled:
-            stage_ctrl = self.mlmt_cfg.get("stage_control", {})
+        if self.binac_enabled:
+            stage_ctrl = self.binac_cfg.get("stage_control", {})
             schedule = stage_ctrl.get("schedule", [])
             
             # If Hydra didn't parse it into a list, try to fix it
@@ -929,7 +929,7 @@ class RayPPOTrainer:
             if schedule and not isinstance(schedule, str):
                 for entry in schedule:
                     if self.global_steps == int(entry.get("step")):
-                        print(f"🚀 [MLMT] Hierarchical Stage Advanced at step {self.global_steps} based on schedule.")
+                        print(f"🚀 [BiNAC] Hierarchical Stage Advanced at step {self.global_steps} based on schedule.")
                         self.stage_id = int(entry.get("stage_id", self.stage_id))
                         # Update internal coefficients used in _apply_score_objective
                         for key in ["beta1", "beta2", "beta_L", "beta_H", "alpha"]:
@@ -937,9 +937,9 @@ class RayPPOTrainer:
                                 self.stage_coeffs[key] = entry[key]
                                 print(f"   - Updated {key} to {entry[key]}")
                         self._log_training_objectives()
-        self._maybe_update_mlmt_stage()
+        self._maybe_update_binac_stage()
 
-    def _maybe_update_mlmt_stage(self):
+    def _maybe_update_binac_stage(self):
         if not self.stage_schedule:
             return
         while self._stage_schedule_idx < len(self.stage_schedule):
@@ -1071,8 +1071,8 @@ class RayPPOTrainer:
             # test_output_gen_batch = unpad_dataproto(test_output_gen_batch_padded, pad_size=pad_size)
 
             ################ agent-environment loop ###############
-            if self.mlmt_enabled and not self.shared_actor:
-                print("[MLMT] Validation: using dedicated high-level actor worker.")
+            if self.binac_enabled and not self.shared_actor:
+                print("[BiNAC] Validation: using dedicated high-level actor worker.")
             test_output_gen_batch, _ = self.traj_collector.multi_turn_loop(
                                                     gen_batch=test_gen_batch,
                                                     actor_rollout_wg=self.actor_rollout_wg,
@@ -1180,7 +1180,7 @@ class RayPPOTrainer:
                 role="actor_rollout",
             )
             self.resource_pool_to_cls[resource_pool]["actor_rollout"] = actor_rollout_cls
-            if self.mlmt_enabled and not self.shared_actor:
+            if self.binac_enabled and not self.shared_actor:
                 high_actor_pool = self.resource_pool_manager.get_resource_pool(Role.HighActorRollout)
                 high_actor_cls = RayClassWithInitArgs(
                     cls=self.role_worker_mapping[Role.HighActorRollout],
@@ -1258,7 +1258,7 @@ class RayPPOTrainer:
         resume_path = self.config.trainer.get('resume_from_path', None)
         self.actor_rollout_wg.init_model(resume_path=resume_path)
         print("[Init] ✅ Actor-rollout weights loaded.")
-        if self.mlmt_enabled and not self.shared_actor:
+        if self.binac_enabled and not self.shared_actor:
             self.high_actor_rollout_wg = all_wg["high_actor_rollout"]
             self.high_actor_rollout_wg.init_model(resume_path=resume_path)
             print("[Init] ✅ Dedicated high-level actor initialized.")
@@ -1309,7 +1309,7 @@ class RayPPOTrainer:
             print(f"❄️ Low-level actor is frozen. Skipping save at step {self.global_steps}.")
 
         # Save high-level actor if not shared and not frozen
-        if self.mlmt_enabled and not self.shared_actor:
+        if self.binac_enabled and not self.shared_actor:
             if not self.high_freeze:
                 self.high_actor_rollout_wg.save_checkpoint(
                     high_actor_local_path,
@@ -1379,8 +1379,8 @@ class RayPPOTrainer:
                 self.score_stage_tracker.mark_step_end()
             print(f"[Resume] SCoRe Stage now: {self.score_stage_tracker.stage_id()} ({self.score_stage_tracker.current_stage().get('name')})")
 
-        if self.mlmt_enabled and self.stage_schedule:
-            print(f"[Resume] Fast-forwarding MLMT Stage Schedule to step {self.global_steps}")
+        if self.binac_enabled and self.stage_schedule:
+            print(f"[Resume] Fast-forwarding BiNAC Stage Schedule to step {self.global_steps}")
             self._stage_schedule_idx = 0
             while self._stage_schedule_idx < len(self.stage_schedule):
                 stage_cfg = self.stage_schedule[self._stage_schedule_idx]
@@ -1393,7 +1393,7 @@ class RayPPOTrainer:
                     self._stage_schedule_idx += 1
                 else:
                     break
-            print(f"[Resume] MLMT Stage now: {self.stage_id}, Coefficients: {self.stage_coeffs}")
+            print(f"[Resume] BiNAC Stage now: {self.stage_id}, Coefficients: {self.stage_coeffs}")
 
         actor_path = os.path.join(global_step_folder, "actor")
         low_actor_path = os.path.join(global_step_folder, "low_actor") # legacy name
@@ -1409,7 +1409,7 @@ class RayPPOTrainer:
             
         self.actor_rollout_wg.load_checkpoint(load_actor_path, del_local_after_load=self.config.trainer.del_local_ckpt_after_load)
 
-        if self.mlmt_enabled and not self.shared_actor:
+        if self.binac_enabled and not self.shared_actor:
             high_actor_path = os.path.join(global_step_folder, "high_actor")
             if not os.path.exists(high_actor_path):
                 print("High-level checkpoint missing; initializing from low-level weights.")
@@ -1440,7 +1440,7 @@ class RayPPOTrainer:
         metrics.update(global_balance_stats)
 
     def _split_batches_by_actor(self, batch: DataProto):
-        if not self.mlmt_enabled or self.shared_actor:
+        if not self.binac_enabled or self.shared_actor:
             return [("actor", None, batch)]
 
         turns = batch.non_tensor_batch.get("turn", None)
@@ -1463,9 +1463,9 @@ class RayPPOTrainer:
         return actor_batches
 
     def _assert_turn_metadata(self, batch: DataProto):
-        if self.mlmt_enabled and not self.shared_actor:
+        if self.binac_enabled and not self.shared_actor:
             if "turn" not in batch.non_tensor_batch:
-                raise ValueError("MLMT dual-actor mode requires 'turn' metadata in non_tensor_batch.")
+                raise ValueError("BiNAC dual-actor mode requires 'turn' metadata in non_tensor_batch.")
 
     @staticmethod
     def _prefix_metrics(metrics_dict, prefix):
@@ -1483,18 +1483,18 @@ class RayPPOTrainer:
         reward_extra_infos_dict = {}
         rewards_list = []
         rewards_array = np.array([])
-        llm_success_weight = float(self.mlmt_cfg.get("llm_success_weight", 0.0))
+        llm_success_weight = float(self.binac_cfg.get("llm_success_weight", 0.0))
 
-        # Resolve algorithm and freeze status for MLMT
+        # Resolve algorithm and freeze status for BiNAC
         adv_estimator = self.config.algorithm.adv_estimator
         freeze = False
-        if self.mlmt_enabled:
+        if self.binac_enabled:
             if prefix == "high":
-                adv_estimator = self.mlmt_cfg.high_level.get("algorithm", adv_estimator)
-                freeze = bool(self.mlmt_cfg.high_level.get("freeze", False))
+                adv_estimator = self.binac_cfg.high_level.get("algorithm", adv_estimator)
+                freeze = bool(self.binac_cfg.high_level.get("freeze", False))
             elif prefix == "low":
-                adv_estimator = self.mlmt_cfg.low_level.get("algorithm", adv_estimator)
-                freeze = bool(self.mlmt_cfg.low_level.get("freeze", False))
+                adv_estimator = self.binac_cfg.low_level.get("algorithm", adv_estimator)
+                freeze = bool(self.binac_cfg.low_level.get("freeze", False))
         batch = adjust_batch(self.config, batch)
         batch.batch["response_mask"] = compute_response_mask(batch)
 
@@ -1586,17 +1586,17 @@ class RayPPOTrainer:
                     if response_len > 0:
                         batch.batch["token_level_scores"][i, response_len - 1] += llm_success_weight * llm_success_tensor[i]
 
-        if self.mlmt_enabled and turn_tensor is not None:
-            from agent_system.multi_turn_rollout.mlmt_utils import apply_symmetric_reaping
-            lambda_coef = self.config.get("mlmt_lambda", 0.1)
-            use_symmetric = self.config.get("mlmt_use_symmetric_rewards", True)
+        if self.binac_enabled and turn_tensor is not None:
+            from agent_system.multi_turn_rollout.binac_utils import apply_symmetric_reaping
+            lambda_coef = self.config.get("binac_lambda", 0.1)
+            use_symmetric = self.config.get("binac_use_symmetric_rewards", True)
             response_mask = batch.batch["response_mask"]
             values = batch.batch.get("values", None)
 
             if use_symmetric:
                 pass
 
-            print(f"MLMT-RL Bi-Level Training (Final Reward Only)")
+            print(f"BiNAC-RL Bi-Level Training (Final Reward Only)")
 
         if reward_extra_infos_dict and "reward" in reward_extra_infos_dict:
             rewards_list = reward_extra_infos_dict["reward"]
@@ -1639,7 +1639,7 @@ class RayPPOTrainer:
                         batch.batch["token_level_scores"][i, resp_len - 1] += belief_scores[i]
             print(f"📊 Applied belief scores to token_level_scores (mode={mode}, total={belief_scores.sum():.4f})")
 
-        if (self.score_mode_enabled or self.mlmt_enabled) and turn_tensor is not None:
+        if (self.score_mode_enabled or self.binac_enabled) and turn_tensor is not None:
             score_metrics = self._apply_score_objective(
                 batch,
                 turn_tensor,
@@ -1709,8 +1709,8 @@ class RayPPOTrainer:
             return local_metrics, reward_extra_infos_dict, batch, value_training_samples
 
         # --- MODIFICATION #2: Alternating Updates ---
-        tL = self.config.get("mlmt_rl", {}).get("low_level", {}).get("update_frequency", 1)
-        tH = self.config.get("mlmt_rl", {}).get("high_level", {}).get("update_frequency", 1)
+        tL = self.config.get("binac_rl", {}).get("low_level", {}).get("update_frequency", 1)
+        tH = self.config.get("binac_rl", {}).get("high_level", {}).get("update_frequency", 1)
         
         is_high_level = (prefix == "high")
 
@@ -1788,10 +1788,10 @@ class RayPPOTrainer:
     def _apply_score_objective(self, batch, turn_tensor, stage_id=None, stage_coeffs=None):
         """Rewrite token_level_scores according to the SCoRe stage objective."""
         metrics = {}
-        if not self.score_mode_enabled and not self.mlmt_enabled:
+        if not self.score_mode_enabled and not self.binac_enabled:
             return metrics
         
-        prefix = "mlmt" if self.mlmt_enabled else "score"
+        prefix = "binac" if self.binac_enabled else "score"
 
         score_values = batch.non_tensor_batch.get("score_turn_reward")
         if score_values is None:
@@ -1837,7 +1837,7 @@ class RayPPOTrainer:
         beta_H = float(coeffs.get("beta_H", 0.0))
         alpha = float(coeffs.get("alpha", 0.0))
 
-        if self.mlmt_enabled:
+        if self.binac_enabled:
             # Hierarchical Feedback (Multi-turn) logic
             if stage_idx == 1:
                 # Stage I: Mode collapse - maximize only the final turn reward.
@@ -2029,8 +2029,8 @@ class RayPPOTrainer:
                     # generate a batch
                     with _timer("gen", timing_raw):
                         ################ agent-environment loop ###############
-                        if self.mlmt_enabled and not self.shared_actor:
-                            print("[MLMT] Training: using dedicated high-level actor worker.")
+                        if self.binac_enabled and not self.shared_actor:
+                            print("[BiNAC] Training: using dedicated high-level actor worker.")
                         gen_batch_output, belief_trajectories = self.traj_collector.multi_turn_loop(
                             gen_batch=gen_batch,
                             actor_rollout_wg=self.actor_rollout_wg,
@@ -2086,7 +2086,7 @@ class RayPPOTrainer:
 
                     for prefix, indices, actor_batch in actor_batches:
                         actor_wg = self.high_actor_rollout_wg if prefix == "high" else self.actor_rollout_wg
-                        prefix_name = prefix if self.mlmt_enabled and not self.shared_actor else None
+                        prefix_name = prefix if self.binac_enabled and not self.shared_actor else None
                         sub_metrics, reward_info, trained_batch, value_samples = self._train_single_actor(actor_batch, actor_wg, prefix_name, timing_raw, is_last_step)
                         metrics.update(sub_metrics)
                         value_training_buffer.extend(value_samples)
@@ -2161,7 +2161,7 @@ class RayPPOTrainer:
                     }
                 )
                 if self.score_mode_enabled and self.score_stage_tracker is not None:
-                    prefix = "mlmt" if self.mlmt_enabled else "score"
+                    prefix = "binac" if self.binac_enabled else "score"
                     metrics[f"{prefix}/stage_id"] = float(self.score_stage_tracker.stage_id())
                     metrics[f"{prefix}/stage_name"] = self.score_stage_tracker.current_stage().get("name", f"stage{self.score_stage_tracker.stage_id()}")
                 # collect metrics

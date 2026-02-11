@@ -792,24 +792,24 @@ def make_envs(config):
         else:
             return envs, val_envs
     elif "math" in config.env.env_name.lower():
-        mlmt_enabled = config.get('mlmt_rl', {}).get('enable', False)
-        if mlmt_enabled:
-            from agent_system.environments.mlmt_envs import MLMTMathEnvironmentManager
-            envs = MLMTMathEnvironmentManager(config, is_train=True)
-            val_envs = MLMTMathEnvironmentManager(config, is_train=False) if config.data.get('val_files') else None
+        binac_enabled = config.get('binac_rl', {}).get('enable', False)
+        if binac_enabled:
+            from agent_system.environments.binac_math import BiNACMathEnvironmentManager
+            envs = BiNACMathEnvironmentManager(config, is_train=True)
+            val_envs = BiNACMathEnvironmentManager(config, is_train=False) if config.data.get('val_files') else None
         else:
             envs = MathEnvironmentManager(config, is_train=True)
             val_envs = MathEnvironmentManager(config, is_train=False) if config.data.get('val_files') else None
         return envs, val_envs
     elif "mbpp" in config.env.env_name.lower() or "code" in config.env.env_name.lower():
-        from agent_system.environments.mlmt_envs import MLMTCodeEnvironmentManager
-        envs = MLMTCodeEnvironmentManager(config, is_train=True)
-        val_envs = MLMTCodeEnvironmentManager(config, is_train=False) if config.data.get('val_files') else None
+        from agent_system.environments.binac_code import BiNACCodeEnvironmentManager
+        envs = BiNACCodeEnvironmentManager(config, is_train=True)
+        val_envs = BiNACCodeEnvironmentManager(config, is_train=False) if config.data.get('val_files') else None
         return envs, val_envs
     elif "physics" in config.env.env_name.lower() or "gpqa" in config.env.env_name.lower():
-        from agent_system.environments.mlmt_envs import MLMTPhysicsEnvironmentManager
-        envs = MLMTPhysicsEnvironmentManager(config, is_train=True)
-        val_envs = MLMTPhysicsEnvironmentManager(config, is_train=False) if config.data.get('val_files') else None
+        from agent_system.environments.binac_physics import BiNACPhysicsEnvironmentManager
+        envs = BiNACPhysicsEnvironmentManager(config, is_train=True)
+        val_envs = BiNACPhysicsEnvironmentManager(config, is_train=False) if config.data.get('val_files') else None
         return envs, val_envs
     else:
         print("Environment not supported")

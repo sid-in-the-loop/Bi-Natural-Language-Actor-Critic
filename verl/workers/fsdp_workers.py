@@ -609,23 +609,23 @@ class ActorRolloutRefWorker(Worker):
                 checkpoint_contents=self.config.actor.checkpoint.contents,
             )
 
-            # MLMT: Handle manual resume from high_actor/low_actor subdirectories
+            # BiNAC: Handle manual resume from high_actor/low_actor subdirectories
             if resume_path is not None:
-                mlmt_path = None
+                binac_path = None
                 if self.role == "high_actor_rollout":
-                    mlmt_path = os.path.join(resume_path, "high_actor")
+                    binac_path = os.path.join(resume_path, "high_actor")
                     role_desc = "High-Level Actor"
                 elif self.role in ["actor", "actor_rollout", "actor_rollout_ref"]:
-                    mlmt_path = os.path.join(resume_path, "low_actor")
+                    binac_path = os.path.join(resume_path, "low_actor")
                     role_desc = "Low-Level Actor"
                 
-                if mlmt_path and os.path.exists(mlmt_path):
+                if binac_path and os.path.exists(binac_path):
                     if torch.distributed.get_rank() == 0:
-                        print(f"🚀 [MLMT Resume] Loading {role_desc} weights from: {mlmt_path}")
-                    self.load_checkpoint(local_path=mlmt_path)
-                elif mlmt_path:
+                        print(f"🚀 [BiNAC Resume] Loading {role_desc} weights from: {binac_path}")
+                    self.load_checkpoint(local_path=binac_path)
+                elif binac_path:
                     if torch.distributed.get_rank() == 0:
-                        print(f"⚠️ [MLMT Resume] Warning: Subdirectory {mlmt_path} not found. "
+                        print(f"⚠️ [BiNAC Resume] Warning: Subdirectory {binac_path} not found. "
                               f"Falling back to base model for {role_desc}.")
 
     @register(dispatch_mode=Dispatch.DP_COMPUTE_PROTO)

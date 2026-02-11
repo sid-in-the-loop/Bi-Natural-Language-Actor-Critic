@@ -27,7 +27,7 @@ from transformers import PreTrainedTokenizer
 import uuid
 from verl.models.transformers.qwen2_vl import get_rope_index
 from agent_system.multi_turn_rollout.utils import process_image, to_list_of_dict, torch_to_numpy, filter_group_data
-from agent_system.multi_turn_rollout.mlmt_utils import build_score_turn1_prompt, build_score_turn2_prompt
+from agent_system.multi_turn_rollout.binac_utils import build_score_turn1_prompt, build_score_turn2_prompt
 from agent_system.multi_turn_rollout.llm_success_evaluator import LLMSuccessEvaluator
 from agent_system.environments import EnvironmentManagerBase
 from agent_system.critique.critique import *
@@ -60,13 +60,13 @@ class TrajectoryCollector:
         self.high_level_tokenizer = high_level_tokenizer or tokenizer
         self.shared_actor = shared_actor
         self.processor = processor
-        self.mlmt_cfg = self.config.get("mlmt_rl", {})
-        self.score_mode_cfg = self.mlmt_cfg.get("score_mode", {})
+        self.binac_cfg = self.config.get("binac_rl", {})
+        self.score_mode_cfg = self.binac_cfg.get("score_mode", {})
         self.score_mode_enabled = bool(self.score_mode_cfg.get("enable", False))
-        self.use_llm_success_eval = bool(self.mlmt_cfg.get("use_llm_success_eval", False))
+        self.use_llm_success_eval = bool(self.binac_cfg.get("use_llm_success_eval", False))
         self.llm_success_evaluator = None
         if self.use_llm_success_eval:
-            eval_cfg = self.mlmt_cfg.get("llm_eval", {})
+            eval_cfg = self.binac_cfg.get("llm_eval", {})
             self.llm_success_evaluator = LLMSuccessEvaluator(eval_cfg)
         
         # Initialize executor for async evaluations
@@ -561,7 +561,7 @@ class TrajectoryCollector:
         )
         return gen_batch_output
 
-    def _log_trajectories(self, log_data: List[Dict], mode: str = "mlmt", global_steps: int = 0):
+    def _log_trajectories(self, log_data: List[Dict], mode: str = "binac", global_steps: int = 0):
         """Log detailed trajectory information to a JSONL file with filtering and organized structure."""
         try:
             # Filter for specific steps as requested by user
@@ -662,7 +662,7 @@ class TrajectoryCollector:
         current_responses = None
         
         # Turn 1: Initial solution
-        turn1_prompts = [prepare_mlmt_turn1_prompt(q) for q in questions]
+        turn1_prompts = [prepare_binac_turn1_prompt(q) for q in questions]
         turn1_obs = {'text': turn1_prompts, 'image': None, 'anchor': None}
         turn1_batch = self.preprocess_batch(gen_batch=gen_batch, obs=turn1_obs, tokenizer=low_tokenizer)
         
@@ -696,7 +696,7 @@ class TrajectoryCollector:
             
             # Prepare refinement prompt with null feedback
             # Using current_responses from previous turn
-            turn_prompts = [prepare_mlmt_refinement_prompt(q, extract_math_final_answer(ans), "") for q, ans in zip(questions, current_responses)]
+            turn_prompts = [prepare_binac_refinement_prompt(q, extract_math_final_answer(ans), "") for q, ans in zip(questions, current_responses)]
             turn_obs = {'text': turn_prompts, 'image': None, 'anchor': None}
             turn_batch = self.preprocess_batch(gen_batch=gen_batch, obs=turn_obs, tokenizer=low_tokenizer)
             
@@ -1254,7 +1254,7 @@ class TrajectoryCollector:
 
         return total_batch_list, total_episode_rewards, total_episode_lengths, total_success, total_traj_uid
 
-    def mlmt_multi_turn_loop(
+    def binac_multi_turn_loop(
             self,
             gen_batch: DataProto, 
             actor_rollout_wg, 
@@ -1265,19 +1265,19 @@ class TrajectoryCollector:
             reg_ref_solver_wg=None,
             ) -> DataProto:
         """
-        MLMT-RL three-turn loop:
+        BiNAC-RL three-turn loop:
         1. Turn 1 (Solver): sample z ~ π_L(·|x)
         2. Turn 2 (Feedback): sample g ~ π_H(·|x, z)
         3. Turn 3 (Refine): sample ŷ ~ π_L(·|x, z, g)
         """
         loop_start = time.time()
-        from agent_system.multi_turn_rollout.mlmt_utils import (
-            prepare_mlmt_turn1_prompt,
-            prepare_mlmt_feedback_prompt,
-            prepare_mlmt_refinement_prompt,
-            prepare_mlmt_code_turn1_prompt,
-            prepare_mlmt_code_feedback_prompt,
-            prepare_mlmt_code_refinement_prompt,
+        from agent_system.multi_turn_rollout.binac_utils import (
+            prepare_binac_turn1_prompt,
+            prepare_binac_feedback_prompt,
+            prepare_binac_refinement_prompt,
+            prepare_binac_code_turn1_prompt,
+            prepare_binac_code_feedback_prompt,
+            prepare_binac_code_refinement_prompt,
             extract_math_final_answer
         )
 
@@ -1294,8 +1294,8 @@ class TrajectoryCollector:
         
         # Optimized Sampling Logic based on Case 1 / Case 2:
         # We branch (n > 1) ONLY if the lower level is trainable AND uses gRPO.
-        is_low_trainable = self.mlmt_cfg.get('low_level', {}).get('algorithm', 'none') != 'none'
-        low_algo = self.mlmt_cfg.get('low_level', {}).get('algorithm', 'none')
+        is_low_trainable = self.binac_cfg.get('low_level', {}).get('algorithm', 'none') != 'none'
+        low_algo = self.binac_cfg.get('low_level', {}).get('algorithm', 'none')
         
         if is_low_trainable and low_algo == 'grpo':
             n_to_use = self.config.env.rollout.n if self.config.env.rollout.n > 0 else 8
@@ -1309,11 +1309,11 @@ class TrajectoryCollector:
         # Determine environment type
         data_sources = gen_batch.non_tensor_batch.get('data_source')
         if data_sources is None:
-            default_src = 'code' if self.mlmt_cfg.get('env_type', 'math') == 'code' else 'math'
+            default_src = 'code' if self.binac_cfg.get('env_type', 'math') == 'code' else 'math'
             data_sources = [default_src] * base_batch_size
         is_code = 'mbpp' in data_sources[0].lower() or 'code' in data_sources[0].lower()
 
-        # MLMT-RL specific configuration overrides
+        # BiNAC-RL specific configuration overrides
         self.use_llm_success_eval = True  # Enable LLM Judge for rewards
         
         # Turn 1: Solver initial attempt z
@@ -1340,9 +1340,9 @@ class TrajectoryCollector:
             tests.append(t if isinstance(t, list) else [])
 
         if is_code:
-            turn1_prompts = [prepare_mlmt_code_turn1_prompt(q) for q in questions]
+            turn1_prompts = [prepare_binac_code_turn1_prompt(q) for q in questions]
         else:
-            turn1_prompts = [prepare_mlmt_turn1_prompt(q) for q in questions]
+            turn1_prompts = [prepare_binac_turn1_prompt(q) for q in questions]
         
         # For Turn 1
         turn1_obs = {'text': turn1_prompts, 'image': None, 'anchor': None}
@@ -1360,7 +1360,7 @@ class TrajectoryCollector:
         batch_input_t1.meta_info['max_tokens'] = self.config.data.max_response_length
         
         env_name = 'Code' if is_code else 'Math'
-        print(f"[MLMT Loop] Step {global_steps} ({env_name}): Generating initial solutions z (n={n})...")
+        print(f"[BiNAC Loop] Step {global_steps} ({env_name}): Generating initial solutions z (n={n})...")
         
         # Timing instrumentation
         t1_start = time.time()
@@ -1427,11 +1427,11 @@ class TrajectoryCollector:
         if is_code:
             # Inject Turn 1 sandbox errors into the Mentor's prompt
             turn2_prompts = [
-                prepare_mlmt_code_feedback_prompt(q, z, error=err) 
+                prepare_binac_code_feedback_prompt(q, z, error=err) 
                 for q, z, err in zip(questions, z_responses, turn1_failed_tests)
             ]
         else:
-            turn2_prompts = [prepare_mlmt_feedback_prompt(q, z) for q, z in zip(questions, z_responses)]
+            turn2_prompts = [prepare_binac_feedback_prompt(q, z) for q, z in zip(questions, z_responses)]
         turn2_obs = {'text': turn2_prompts, 'image': None, 'anchor': None}
         
         # Note: we need a DataProto of size total_samples for the next stages
@@ -1449,7 +1449,7 @@ class TrajectoryCollector:
                 truncated_samples.append((i, len(full_ids), full_ids))
 
         if truncated_samples:
-            print(f"⚠️ [MLMT Risk] Turn 2 prompt truncation detected! Count: {len(truncated_samples)}")
+            print(f"⚠️ [BiNAC Risk] Turn 2 prompt truncation detected! Count: {len(truncated_samples)}")
             # Show details for the first truncated sample
             idx, original_len, full_ids = truncated_samples[0]
             print(f"\n--- [TRUNCATION DETAIL: TURN 2] ---")
@@ -1475,11 +1475,11 @@ class TrajectoryCollector:
         )
         batch_input_t2.meta_info = dummy_gen_batch.meta_info
         # Set max_tokens for feedback generation from config
-        batch_input_t2.meta_info['max_tokens'] = self.mlmt_cfg.get('high_level', {}).get('max_tokens', 512)
+        batch_input_t2.meta_info['max_tokens'] = self.binac_cfg.get('high_level', {}).get('max_tokens', 512)
         # Turn 2 is always REINFORCE (1-to-1)
         batch_input_t2.meta_info['n'] = 1
 
-        print(f"[MLMT Loop] Step 2: Generating feedback g...")
+        print(f"[BiNAC Loop] Step 2: Generating feedback g...")
         
         # For multi-turn feedback, we must remove the n=1 override as verl dispatcher only accepts DataProto
         t2_start = time.time()
@@ -1505,11 +1505,11 @@ class TrajectoryCollector:
         
         # Turn 3: Refinement policy y_hat
         if is_code:
-            turn3_prompts = [prepare_mlmt_code_refinement_prompt(q, z, g) for q, z, g in zip(questions, z_responses, g_feedbacks)]
+            turn3_prompts = [prepare_binac_code_refinement_prompt(q, z, g) for q, z, g in zip(questions, z_responses, g_feedbacks)]
         else:
             # Extract final answers for Turn 3 to make the prompt more concise
             turn1_final_answers = [extract_math_final_answer(z) for z in z_responses]
-            turn3_prompts = [prepare_mlmt_refinement_prompt(q, ans, g) for q, ans, g in zip(questions, turn1_final_answers, g_feedbacks)]
+            turn3_prompts = [prepare_binac_refinement_prompt(q, ans, g) for q, ans, g in zip(questions, turn1_final_answers, g_feedbacks)]
         turn3_obs = {'text': turn3_prompts, 'image': None, 'anchor': None}
         turn3_batch = self.preprocess_batch(gen_batch=dummy_gen_batch, obs=turn3_obs, tokenizer=low_tokenizer)
         
@@ -1522,7 +1522,7 @@ class TrajectoryCollector:
                 truncated_samples.append((i, len(full_ids), full_ids))
 
         if truncated_samples:
-            print(f"⚠️ [MLMT Risk] Turn 3 prompt truncation detected! Count: {len(truncated_samples)}")
+            print(f"⚠️ [BiNAC Risk] Turn 3 prompt truncation detected! Count: {len(truncated_samples)}")
             idx, original_len, full_ids = truncated_samples[0]
             print(f"\n--- [TRUNCATION DETAIL: TURN 3] ---")
             print(f"Sample index: {idx}")
@@ -1551,7 +1551,7 @@ class TrajectoryCollector:
         # Turn 3 is always 1-to-1 mapping
         batch_input_t3.meta_info['n'] = 1
         
-        print(f"[MLMT Loop] Step 3: Generating refined solutions y_hat...")
+        print(f"[BiNAC Loop] Step 3: Generating refined solutions y_hat...")
         
         t3_start = time.time()
         batch_output_t3 = actor_rollout_wg.generate_sequences(batch_input_t3)
@@ -1734,7 +1734,7 @@ class TrajectoryCollector:
             # Use LLM Judge score for primary accuracy logging
             # Apply Contrastive Reward Equation for High-Level (Guider) update: (1+lambda)*R_curr - lambda*R_ref
             if reg_ref_solver_wg is not None:
-                reg_lambda = self.mlmt_cfg.get('reg_lambda', 1.0)
+                reg_lambda = self.binac_cfg.get('reg_lambda', 1.0)
                 contrastive_reward = (1.0 + reg_lambda) * llm_turn3_scores[i] - (reg_lambda * score_ref_rewards[i])
                 t2_list[i]['score_turn_reward'] = float(contrastive_reward)
             else:
@@ -1798,9 +1798,9 @@ class TrajectoryCollector:
                     log_entries[-1]["turn1_failed_tests"] = turn1_failed_tests[i]
                 if turn3_failed_tests[i]:
                     log_entries[-1]["turn3_failed_tests"] = turn3_failed_tests[i]
-        self._log_trajectories(log_entries, mode="mlmt", global_steps=global_steps)
+        self._log_trajectories(log_entries, mode="binac", global_steps=global_steps)
         
-        print(f"⏱️ Total MLMT Rollout Loop took {time.time() - loop_start:.2f}s")
+        print(f"⏱️ Total BiNAC Rollout Loop took {time.time() - loop_start:.2f}s")
         return total_batch_list, episode_rewards, episode_lengths, success, traj_uid_arr, []
     
     def score_two_turn_loop(
@@ -1990,7 +1990,7 @@ class TrajectoryCollector:
                 "turn2_score": float(llm_success_scores[i]),
                 "final_reward": float(episode_rewards[i])
             })
-        self._log_trajectories(log_entries, mode="mlmt", global_steps=global_steps)
+        self._log_trajectories(log_entries, mode="binac", global_steps=global_steps)
 
         print(f"[SCoRe] ⏱️ Total two-turn loop time: {time.time() - loop_start:.2f}s")
         return total_batch_list, episode_rewards, episode_lengths, success, traj_uids
@@ -2028,10 +2028,10 @@ class TrajectoryCollector:
                 actor_rollout_wg=actor_rollout_wg,
                 envs=envs,
             )
-        elif self.mlmt_cfg.get('enable', False) and is_train:
-            # MLMT-RL Sampling
+        elif self.binac_cfg.get('enable', False) and is_train:
+            # BiNAC-RL Sampling
             total_batch_list, total_episode_rewards, total_episode_lengths, total_success, total_traj_uid, belief_trajectories = \
-                self.mlmt_multi_turn_loop(
+                self.binac_multi_turn_loop(
                 gen_batch=gen_batch,
                 actor_rollout_wg=actor_rollout_wg,
                 envs=envs,
@@ -2040,8 +2040,8 @@ class TrajectoryCollector:
                 global_steps=global_steps,
                 reg_ref_solver_wg=reg_ref_solver_wg,
             )
-        elif self.mlmt_cfg.get("null_feedback_experiment", False) and is_train:
-            num_turns = self.mlmt_cfg.get("num_turns", 2)
+        elif self.binac_cfg.get("null_feedback_experiment", False) and is_train:
+            num_turns = self.binac_cfg.get("num_turns", 2)
             total_batch_list, total_episode_rewards, total_episode_lengths, total_success, total_traj_uid, belief_trajectories = \
                 self.null_feedback_multi_turn_loop(
                 gen_batch=gen_batch,
