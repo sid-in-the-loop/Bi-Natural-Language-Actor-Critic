@@ -9,19 +9,20 @@ Bi-NAC jointly trains a **critic LLM** that produces textual feedback and an **a
 
 ## What the algorithm does
 
-For each training prompt $`x`$:
+For each training prompt `x`:
 
-1. **Initial attempt**: $`y_{0} \sim \pi_{\theta}^{L}(\cdot \mid x)`$ — actor produces a first response.
-2. **Critic feedback**: $`z \sim \pi_{\phi}^{H}(\cdot \mid x, y_{0})`$ — critic generates textual feedback on the initial response.
-3. **Refined response**: $`y_{1} \sim \pi_{\theta}^{L}(\cdot \mid x, y_{0}, z)`$ — actor produces a refined response conditioned on the feedback.
+1. **Initial attempt** — actor produces a first response: `y₀ ~ π_θ^L(· | x)`
+2. **Critic feedback** — critic generates textual feedback on it: `z ~ π_φ^H(· | x, y₀)`
+3. **Refined response** — actor reattempts conditioned on the feedback: `y₁ ~ π_θ^L(· | x, y₀, z)`
 
-The actor is updated by standard policy gradient on $`R(x, y_{1})`$. The critic is updated by a Stackelberg-bilevel gradient (Eq. 6 in the paper) that compares the reward obtained under the current actor against the reward obtained under a periodically-refreshed snapshot $`\theta^{k}`$ of the actor:
+The actor is updated by a standard policy gradient on the terminal reward `R(x, y₁)`. The critic is updated by a **Stackelberg-bilevel gradient** (Eq. 6 in the paper) that compares the reward obtained under the current actor against the reward obtained under a periodically-refreshed snapshot `θ^k` of the actor:
 
-```math
-\nabla_{\phi}\,\mathcal{L} \;=\; (1+\lambda)\;\mathbb{E}_{\tau \sim \pi_{\theta,\phi}}\!\bigl[\nabla_{\phi} \log \pi_{\phi}^{H}(z \mid x, y_{0})\, R(x, y_{1})\bigr] \;-\; \lambda\;\mathbb{E}_{\tau^{*} \sim \pi_{\theta^{k},\phi}}\!\bigl[\nabla_{\phi} \log \pi_{\phi}^{H}(z \mid x, y_{0})\, R(x, y_{1})\bigr]
+```
+∇φ ℒ  =  (1 + λ) · 𝔼_{τ  ~ π_{θ,   φ}} [ ∇φ log π_φ^H(z | x, y₀) · R(x, y₁) ]
+                 −  λ · 𝔼_{τ* ~ π_{θ^k, φ}} [ ∇φ log π_φ^H(z | x, y₀) · R(x, y₁) ]
 ```
 
-This contrastive reward is implemented at [`agent_system/multi_turn_rollout/rollout_loop.py`](agent_system/multi_turn_rollout/rollout_loop.py); the reference actor $`\theta^{k}`$ is snapshotted every `binac_rl.reg_gap` training steps in [`verl/trainer/ppo/ray_trainer.py`](verl/trainer/ppo/ray_trainer.py).
+The contrastive reward is implemented at [`agent_system/multi_turn_rollout/rollout_loop.py`](agent_system/multi_turn_rollout/rollout_loop.py); the reference actor `θ^k` is snapshotted every `binac_rl.reg_gap` training steps in [`verl/trainer/ppo/ray_trainer.py`](verl/trainer/ppo/ray_trainer.py).
 
 ## Installation
 
@@ -69,13 +70,13 @@ Each launcher takes an optional model path and save directory as positional argu
 
 | Paper term | Code identifier | Where |
 | :--- | :--- | :--- |
-| Higher-level critic $`\pi_{\phi}^{H}`$ | `high_actor_rollout_wg` | `ray_trainer.py` |
-| Lower-level actor $`\pi_{\theta}^{L}`$ | `actor_rollout_wg` | `ray_trainer.py` |
-| Reference actor $`\theta^{k}`$ | `ref_policy_wg` | `ray_trainer.py` |
-| Initial attempt $`y_{0}`$ | `z_responses` | `rollout_loop.py` |
-| Critic feedback $`z`$ | `g_feedbacks` | `rollout_loop.py` |
-| Refined response $`y_{1}`$ | `y_hat_responses` | `rollout_loop.py` |
-| Lagrange multiplier $`\lambda`$ | `binac_rl.reg_lambda` | `ppo_trainer.yaml` |
+| Higher-level critic `π_φ^H` | `high_actor_rollout_wg` | `ray_trainer.py` |
+| Lower-level actor `π_θ^L` | `actor_rollout_wg` | `ray_trainer.py` |
+| Reference actor `θ^k` | `ref_policy_wg` | `ray_trainer.py` |
+| Initial attempt `y₀` | `z_responses` | `rollout_loop.py` |
+| Critic feedback `z` | `g_feedbacks` | `rollout_loop.py` |
+| Refined response `y₁` | `y_hat_responses` | `rollout_loop.py` |
+| Lagrange multiplier `λ` | `binac_rl.reg_lambda` | `ppo_trainer.yaml` |
 | Snapshot cadence (steps) | `binac_rl.reg_gap` | `ppo_trainer.yaml` |
 | Contrastive reward (Eq. 6) | `contrastive_reward` | `rollout_loop.py:~1738` |
 
