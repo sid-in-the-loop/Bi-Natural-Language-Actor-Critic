@@ -65,20 +65,6 @@ Each launcher takes an optional model path and save directory as positional argu
 - [`scripts/train/`](scripts/train/) — entry-point launchers
 - [`utils/`](utils/) — evaluation, inference, and checkpoint utilities
 
-## Paper-to-code mapping
-
-| Paper term | Code identifier | Where |
-| :--- | :--- | :--- |
-| Higher-level critic `π_φ^H` | `high_actor_rollout_wg` | `ray_trainer.py` |
-| Lower-level actor `π_θ^L` | `actor_rollout_wg` | `ray_trainer.py` |
-| Reference actor `θ^k` | `ref_policy_wg` | `ray_trainer.py` |
-| Initial attempt `y₀` | `z_responses` | `rollout_loop.py` |
-| Critic feedback `z` | `g_feedbacks` | `rollout_loop.py` |
-| Refined response `y₁` | `y_hat_responses` | `rollout_loop.py` |
-| Lagrange multiplier `λ` | `binac_rl.reg_lambda` | `ppo_trainer.yaml` |
-| Snapshot cadence (steps) | `binac_rl.reg_gap` | `ppo_trainer.yaml` |
-| Contrastive reward (Eq. 6) | `contrastive_reward` | `rollout_loop.py:~1738` |
-
 ## Citation
 
 ```bibtex
