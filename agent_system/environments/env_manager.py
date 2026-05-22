@@ -72,13 +72,11 @@ class MathEnvironmentManager(EnvironmentManagerBase):
         return {'text': questions, 'image': None, 'anchor': questions}, infos
 
     async def _compute_scores_async(self, text_actions: List[str]):
-        from verl.utils.reward_score.math import compute_score_async
-        import asyncio
-        tasks = [
-            compute_score_async(text_actions[i], self.current_grounds[i], use_semantic=True)
-            for i in range(len(text_actions))
-        ]
-        return await asyncio.gather(*tasks)
+        # See note in BiNACMathEnvironmentManager: math-verify is the standard rule
+        # reward used in the maxrl reference setup. Sync per-sample call is cheap
+        # enough (microseconds) that we don't need asyncio.gather here.
+        from verl.utils.reward_score.math_verify import compute_score
+        return [float(compute_score(text_actions[i], self.current_grounds[i])) for i in range(len(text_actions))]
 
     def step(self, text_actions: List[str]):
         # DEBUG: surface model output + ground truth + reward signal during training

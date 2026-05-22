@@ -82,12 +82,11 @@ class BiNACMathEnvironmentManager(EnvironmentManagerBase):
         return {'text': questions, 'image': None, 'anchor': questions}, infos
 
     async def _compute_scores_async(self, text_actions: List[str]):
-        from verl.utils.reward_score.math import compute_score_simple_async
-        import asyncio
-        tasks = []
-        for i in range(len(text_actions)):
-            tasks.append(compute_score_simple_async(text_actions[i], self.current_grounds[i]))
-        return await asyncio.gather(*tasks)
+        # math-verify is the rule-based latex/expression equivalence checker used by
+        # maxrl and most RLVR-for-math setups; deterministic, free, and handles the
+        # common rewrites (\frac vs /, decimals vs fractions, boxed vs unboxed).
+        from verl.utils.reward_score.math_verify import compute_score
+        return [float(compute_score(text_actions[i], self.current_grounds[i])) for i in range(len(text_actions))]
 
     def step(self, text_actions: List[str]):
         import asyncio
