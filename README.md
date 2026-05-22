@@ -1,102 +1,95 @@
-# BiNAC: Bi-Level Optimization for Multi-Turn Agentic Reasoning 🚀
+# Bi-NAC: Bilevel Natural Language Actor-Critic
 
-[![Paper](https://img.shields.io/badge/arXiv-2602.XXXXX-b31b1b.svg)](https://arxiv.org/abs/2602.XXXXX)
+This is the official implementation of **"RL with Learnable Textual Feedback: A Bilevel Approach"** (Singh\*, Sredharan\*, Chakraborty, Bedi — ICML 2026 / PMLR 306).
+
+[![Paper](https://img.shields.io/badge/arXiv-TBD-b31b1b.svg)](https://arxiv.org/abs/TBD)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 
-**BiNAC** (Bi-Level Nash Actor-Critic) is a reinforcement learning framework designed to improve the reasoning capabilities of Large Language Models (LLMs) through hierarchical multi-turn optimization. It leverages a high-level model to provide guiding feedback and a low-level model to perform iterative refinement, optimized via a bi-level objective.
+Bi-NAC jointly trains a **critic LLM** that produces textual feedback and an **actor LLM** that uses that feedback to refine its responses, via a Stackelberg bilevel objective. Unlike methods that treat critic feedback as a fixed external signal, Bi-NAC explicitly optimizes the critic for the actor's downstream reward after feedback-conditioned adaptation. Across MATH-500, MBPP, and GPQA the resulting actor reaches GRPO-level accuracy with roughly half the parameters.
 
----
+## What the algorithm does
 
-## 🌟 Overview
+For each training prompt $x$:
 
-Reinforcement learning from human feedback (RLHF) and pure RL (like GRPO) have significantly improved LLM reasoning. However, complex multi-step problems often require iterative refinement. **BiNAC** introduces:
+1. **Initial attempt**: $y_0 \sim \pi_\theta^L(\cdot \mid x)$ — actor produces a first response.
+2. **Critic feedback**: $z \sim \pi_\phi^H(\cdot \mid x, y_0)$ — critic generates textual feedback on the initial response.
+3. **Refined response**: $y_1 \sim \pi_\theta^L(\cdot \mid x, y_0, z)$ — actor produces a refined response conditioned on the feedback.
 
-- **Hierarchical Multi-Turn Loop**: A structured three-turn process (Initial Solve $\rightarrow$ Feedback $\rightarrow$ Refinement).
-- **Bi-Level Optimization**: Simultaneous optimization of the "High-Level Actor" (feedback generator) and "Low-Level Actor" (problem solver).
-- **Hybrid Reward Signal**: Combines final correctness with intermediate verification quality.
+The actor is updated by standard policy gradient on $R(x, y_1)$. The critic is updated by a Stackelberg-bilevel gradient (Eq. 6 in the paper) that compares the reward obtained under the current actor against the reward obtained under a periodically-refreshed snapshot $\theta^k$ of the actor:
 
-BiNAC consistently outperforms standard RL baselines on challenging benchmarks like MATH and MBPP.
+$$\nabla_\phi \mathcal{L} = (1+\lambda)\,\mathbb{E}_{\tau \sim \pi_{\theta,\phi}}[\nabla_\phi \log \pi_\phi^H(z \mid x, y_0)\,R(x, y_1)] - \lambda\,\mathbb{E}_{\tau^* \sim \pi_{\theta^k,\phi}}[\nabla_\phi \log \pi_\phi^H(z \mid x, y_0)\,R(x, y_1)]$$
 
----
+This contrastive reward is implemented at [`agent_system/multi_turn_rollout/rollout_loop.py`](agent_system/multi_turn_rollout/rollout_loop.py); the reference actor $\theta^k$ is snapshotted every `binac_rl.reg_gap` training steps in [`verl/trainer/ppo/ray_trainer.py`](verl/trainer/ppo/ray_trainer.py).
 
-## ⚙️ Installation
-
-Install the required dependencies and the BiNAC package:
+## Installation
 
 ```bash
-# Clone the repository
-git clone https://github.com/ssmurali/binac.git
-cd binac
-
-# Install dependencies
+git clone <repo-url>
+cd Bi-Natural-Language-Actor-Critic
 ./install.sh
 ```
 
----
+This installs both the vendored `verl` framework and the `agent_system` package in editable mode (`pip install -e .`).
 
-## 📊 Data Preparation
+## Data preparation
 
-We use the DAPO dataset for training and MATH-500 for evaluation. Run the following script to download and align the datasets:
+We use **DAPO-Math-17k** for training and **MATH-500** for evaluation. Each preprocessing script writes a parquet file with the canonical schema `{data_source, prompt: [{role, content}], ability, reward_model: {style, ground_truth}, extra_info}`.
 
 ```bash
-python scripts/prepare_data.py
+python examples/binac_data_preprocess/dapo.py     --local_dir data/math/dapo
+python examples/binac_data_preprocess/math_500.py --local_dir data/math/math500
 ```
 
-Datasets are saved to `data/math/dapo/` and `data/math/math500/`.
+For MBPP, GPQA, and AIME variants used in the paper's other tables, follow the same template — one file per dataset, emitting the same schema.
 
----
+## Training
 
-## 🚀 Running the Code
-
-### Training Benchmarks
-
-We provide standalone scripts for various training configurations:
-
-| Method | Script | Description |
+| Method | Launcher | What it runs |
 | :--- | :--- | :--- |
-| **BiNAC Bi-Level** | `bash scripts/train/run_binac_bi.sh` | Full hierarchical optimization (Stage 1 & 2) |
-| **BiNAC Alt** | `bash scripts/train/run_binac_alt.sh` | Alternative combined LoRA configuration |
-| **SCoRe** | `bash scripts/train/run_score.sh` | SCoRe baseline implementation |
-| **GRPO** | `bash scripts/train/run_grpo.sh` | Pure GRPO baseline |
+| **Bi-NAC (main)** | `bash scripts/train/run_binac_bi.sh` | Full bilevel: stage 1 → stage 2, $\lambda=1$, `reg_gap=50` |
+| **Bi-NAC (ablation)** | `bash scripts/train/run_binac_alt.sh` | Combined-LoRA variant without `reg_gap=50` |
+| **SCoRe** | `bash scripts/train/run_score.sh` | SCoRe baseline (fixed task-agnostic feedback) |
+| **GRPO** | `bash scripts/train/run_grpo.sh` | Vanilla GRPO baseline |
 
-### SLURM Submission
+Each launcher takes an optional model path and save directory as positional arguments. For multi-node SLURM clusters, see the sbatch templates under [`configs/slurm/`](configs/slurm/).
 
-For large-scale training on clusters, use the provided sbatch templates:
+## Repository layout
 
-```bash
-# Submit Bi-Level training
-sbatch configs/slurm/submit_binac_bilevel_48h.sbatch configs/binac/HLT_LLT_RR_1_50_50_combined_lora.sh
-```
+- [`agent_system/`](agent_system/) — Bi-NAC environments (`binac_math.py`, `binac_code.py`, `binac_physics.py`), the three-turn rollout loop, critique/reward-shaping helpers
+- [`verl/`](verl/) — vendored verl framework with the Bi-NAC trainer integration in [`verl/trainer/ppo/ray_trainer.py`](verl/trainer/ppo/ray_trainer.py)
+- [`configs/binac/`](configs/binac/) — Hydra-override shell configs for the three in-use methods
+- [`configs/slurm/`](configs/slurm/) — sbatch templates for multi-node training
+- [`examples/binac_data_preprocess/`](examples/binac_data_preprocess/) — per-dataset parquet generators
+- [`scripts/train/`](scripts/train/) — entry-point launchers
+- [`utils/`](utils/) — evaluation, inference, and checkpoint utilities
 
----
+## Paper-to-code mapping
 
-## 📂 Repository Structure
+| Paper term | Code identifier | Where |
+| :--- | :--- | :--- |
+| Higher-level critic $\pi_\phi^H$ | `high_actor_rollout_wg` | `ray_trainer.py` |
+| Lower-level actor $\pi_\theta^L$ | `actor_rollout_wg` | `ray_trainer.py` |
+| Reference actor $\theta^k$ | `ref_policy_wg` | `ray_trainer.py` |
+| Initial attempt $y_0$ | `z_responses` | `rollout_loop.py` |
+| Critic feedback $z$ | `g_feedbacks` | `rollout_loop.py` |
+| Refined response $y_1$ | `y_hat_responses` | `rollout_loop.py` |
+| Lagrange multiplier $\lambda$ | `binac_rl.reg_lambda` | `ppo_trainer.yaml` |
+| Snapshot cadence (steps) | `binac_rl.reg_gap` | `ppo_trainer.yaml` |
+| Contrastive reward (Eq. 6) | `contrastive_reward` | `rollout_loop.py:~1738` |
 
-- `agent_system/`: Core logic for BiNAC environments and rollout loops.
-- `configs/`: Hydra configurations and SLURM sbatch templates.
-- `scripts/`: Data preparation and training execution scripts.
-- `utils/`: Evaluation and post-processing utilities.
-- `verl/`: Underlying RL framework (based on VERL).
-
----
-
-## 📝 Citation
-
-If you use BiNAC in your research, please cite our arXiv paper:
+## Citation
 
 ```bibtex
-@misc{murali2026binac,
-  title={BiNAC: Bi-Level Optimization for Multi-Turn Agentic Reasoning},
-  author={S. Murali and others},
-  year={2026},
-  eprint={2602.XXXXX},
-  archivePrefix={arXiv},
-  primaryClass={cs.LG}
+@inproceedings{singh2026rl,
+  title     = {RL with Learnable Textual Feedback: A Bilevel Approach},
+  author    = {Singh, Utsav and Sredharan, Sidhaarth and Chakraborty, Souradip and Bedi, Amrit Singh},
+  booktitle = {Proceedings of the 43rd International Conference on Machine Learning},
+  series    = {PMLR},
+  volume    = {306},
+  year      = {2026},
 }
 ```
 
----
+## License
 
-## 📜 License
-
-This project is licensed under the Apache 2.0 License.
+Apache 2.0 — see [`LICENSE`](LICENSE). Portions of `verl/` are derived from [verl](https://github.com/volcengine/verl); `agent_system/environments/` retains attributions to the verl-agent (GiGPO) team.
