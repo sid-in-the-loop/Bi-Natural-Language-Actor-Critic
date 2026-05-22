@@ -17,7 +17,6 @@ from typing import List, Tuple, Dict, Union, Any
 import torch
 import numpy as np
 import os
-from agent_system.environments.prompts import *
 from collections import defaultdict
 
 def to_numpy(data):

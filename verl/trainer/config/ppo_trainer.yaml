@@ -296,7 +296,7 @@ ray_init:
 
 
 env:
-  env_name: alfworld/AlfredTWEnv
+  env_name: math
   seed: 0
   max_steps: 50
   history_length: 2
@@ -304,22 +304,10 @@ env:
     n: -1 # the group number of envs (for GRPO and GiGPO). -1 means disable env grouping.
     k: 1 # the number of trajectories to replace with critique-enhanced rollout.
   is_evaluation: False
-  use_explicit_thinking: False
   use_critique: False
   use_rule_reward: False
   rule_number: 0
   rule_reward_coef: 0.1
-  replace_input: False
-  use_dense_reward: False
-  dataset: webwalker
-  sokoban:
-    dim_room: [6, 6]
-    num_boxes: 1
-    search_depth: 30
-    mode: tiny_rgb_array
-  webshop:
-    use_small: True
-    human_goals: False
   belief_shaped_grpo:
     enable: False
     alpha: 1.0
