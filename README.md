@@ -9,17 +9,19 @@ Bi-NAC jointly trains a **critic LLM** that produces textual feedback and an **a
 
 ## What the algorithm does
 
-For each training prompt $x$:
+For each training prompt $`x`$:
 
-1. **Initial attempt**: $y_0 \sim \pi_\theta^L(\cdot \mid x)$ — actor produces a first response.
-2. **Critic feedback**: $z \sim \pi_\phi^H(\cdot \mid x, y_0)$ — critic generates textual feedback on the initial response.
-3. **Refined response**: $y_1 \sim \pi_\theta^L(\cdot \mid x, y_0, z)$ — actor produces a refined response conditioned on the feedback.
+1. **Initial attempt**: $`y_{0} \sim \pi_{\theta}^{L}(\cdot \mid x)`$ — actor produces a first response.
+2. **Critic feedback**: $`z \sim \pi_{\phi}^{H}(\cdot \mid x, y_{0})`$ — critic generates textual feedback on the initial response.
+3. **Refined response**: $`y_{1} \sim \pi_{\theta}^{L}(\cdot \mid x, y_{0}, z)`$ — actor produces a refined response conditioned on the feedback.
 
-The actor is updated by standard policy gradient on $R(x, y_1)$. The critic is updated by a Stackelberg-bilevel gradient (Eq. 6 in the paper) that compares the reward obtained under the current actor against the reward obtained under a periodically-refreshed snapshot $\theta^k$ of the actor:
+The actor is updated by standard policy gradient on $`R(x, y_{1})`$. The critic is updated by a Stackelberg-bilevel gradient (Eq. 6 in the paper) that compares the reward obtained under the current actor against the reward obtained under a periodically-refreshed snapshot $`\theta^{k}`$ of the actor:
 
-$$\nabla_\phi \mathcal{L} = (1+\lambda)\,\mathbb{E}_{\tau \sim \pi_{\theta,\phi}}[\nabla_\phi \log \pi_\phi^H(z \mid x, y_0)\,R(x, y_1)] - \lambda\,\mathbb{E}_{\tau^* \sim \pi_{\theta^k,\phi}}[\nabla_\phi \log \pi_\phi^H(z \mid x, y_0)\,R(x, y_1)]$$
+```math
+\nabla_{\phi}\,\mathcal{L} \;=\; (1+\lambda)\;\mathbb{E}_{\tau \sim \pi_{\theta,\phi}}\!\bigl[\nabla_{\phi} \log \pi_{\phi}^{H}(z \mid x, y_{0})\, R(x, y_{1})\bigr] \;-\; \lambda\;\mathbb{E}_{\tau^{*} \sim \pi_{\theta^{k},\phi}}\!\bigl[\nabla_{\phi} \log \pi_{\phi}^{H}(z \mid x, y_{0})\, R(x, y_{1})\bigr]
+```
 
-This contrastive reward is implemented at [`agent_system/multi_turn_rollout/rollout_loop.py`](agent_system/multi_turn_rollout/rollout_loop.py); the reference actor $\theta^k$ is snapshotted every `binac_rl.reg_gap` training steps in [`verl/trainer/ppo/ray_trainer.py`](verl/trainer/ppo/ray_trainer.py).
+This contrastive reward is implemented at [`agent_system/multi_turn_rollout/rollout_loop.py`](agent_system/multi_turn_rollout/rollout_loop.py); the reference actor $`\theta^{k}`$ is snapshotted every `binac_rl.reg_gap` training steps in [`verl/trainer/ppo/ray_trainer.py`](verl/trainer/ppo/ray_trainer.py).
 
 ## Installation
 
@@ -67,13 +69,13 @@ Each launcher takes an optional model path and save directory as positional argu
 
 | Paper term | Code identifier | Where |
 | :--- | :--- | :--- |
-| Higher-level critic $\pi_\phi^H$ | `high_actor_rollout_wg` | `ray_trainer.py` |
-| Lower-level actor $\pi_\theta^L$ | `actor_rollout_wg` | `ray_trainer.py` |
-| Reference actor $\theta^k$ | `ref_policy_wg` | `ray_trainer.py` |
-| Initial attempt $y_0$ | `z_responses` | `rollout_loop.py` |
-| Critic feedback $z$ | `g_feedbacks` | `rollout_loop.py` |
-| Refined response $y_1$ | `y_hat_responses` | `rollout_loop.py` |
-| Lagrange multiplier $\lambda$ | `binac_rl.reg_lambda` | `ppo_trainer.yaml` |
+| Higher-level critic $`\pi_{\phi}^{H}`$ | `high_actor_rollout_wg` | `ray_trainer.py` |
+| Lower-level actor $`\pi_{\theta}^{L}`$ | `actor_rollout_wg` | `ray_trainer.py` |
+| Reference actor $`\theta^{k}`$ | `ref_policy_wg` | `ray_trainer.py` |
+| Initial attempt $`y_{0}`$ | `z_responses` | `rollout_loop.py` |
+| Critic feedback $`z`$ | `g_feedbacks` | `rollout_loop.py` |
+| Refined response $`y_{1}`$ | `y_hat_responses` | `rollout_loop.py` |
+| Lagrange multiplier $`\lambda`$ | `binac_rl.reg_lambda` | `ppo_trainer.yaml` |
 | Snapshot cadence (steps) | `binac_rl.reg_gap` | `ppo_trainer.yaml` |
 | Contrastive reward (Eq. 6) | `contrastive_reward` | `rollout_loop.py:~1738` |
 
