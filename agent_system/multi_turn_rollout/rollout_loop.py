@@ -31,7 +31,7 @@ from agent_system.multi_turn_rollout.binac_utils import build_score_turn1_prompt
 from agent_system.multi_turn_rollout.llm_success_evaluator import LLMSuccessEvaluator
 from agent_system.environments import EnvironmentManagerBase
 from agent_system.critique.critique import *
-from agent_system.critique.rule_reward_new import *
+from agent_system.critique.rule_reward import *
 from agent_system.belief_calculator import BeliefCalculator
 from typing import List, Dict
 from tensordict import TensorDict

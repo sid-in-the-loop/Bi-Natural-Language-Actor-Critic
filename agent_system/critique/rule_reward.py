@@ -21,18 +21,25 @@ from pydantic import BaseModel
 from collections import deque
 
 
-# Load environment variables from keys.env file
+# Load AWS credentials from keys.env if present. The Bedrock client init is wrapped
+# below so the rule-reward path degrades to a no-op when credentials are missing,
+# rather than crashing training. Set AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (or
+# any other boto3-supported credential mechanism) to enable real Llama-4-Maverick
+# scoring via Bedrock.
 load_dotenv(os.path.join(os.path.dirname(__file__), 'keys.env'))
 
-# Create a Bedrock Runtime client in the AWS Region of your choice.
 _BEDROCK_CONFIG = Config(
     region_name="us-east-2",
     retries={"max_attempts": 8, "mode": "standard"},
-    read_timeout=120,          
+    read_timeout=120,
     connect_timeout=10,
-    max_pool_connections=128,   
+    max_pool_connections=128,
 )
-_bedrock = boto3.client("bedrock-runtime", config=_BEDROCK_CONFIG)
+try:
+    _bedrock = boto3.client("bedrock-runtime", config=_BEDROCK_CONFIG)
+except Exception as _bedrock_init_err:
+    print(f"[rule_reward] Bedrock client init failed ({_bedrock_init_err}); rule-reward calls will no-op.")
+    _bedrock = None
 
 MODEL_ID = "us.meta.llama4-maverick-17b-instruct-v1:0"
 model_name = "llama4_maverick"
@@ -615,14 +622,10 @@ def _extract_first_json_block(text: str) -> str:
     return t
 
 def _call_llm(prompt: str, max_try_times: int = 3) -> str:
+    if _bedrock is None:
+        return ""
     for i in range(max_try_times):
         try:
-            # Apply rate limiting before making the API call
-            # We need to estimate token usage before the call. A rough estimate is fine for rate limiting.
-            # The actual token count will be in the response, but for pre-call limiting, we use a simple approximation.
-            # estimated_tokens = len(tokenize(prompt)) # Assuming tokenize returns a list of tokens or similar object
-            # BEDROCK_RATE_LIMITER.acquire(estimated_tokens)
-
             response = _bedrock.converse(
                 modelId=MODEL_ID,
                 messages=[{"role": "user", "content": [{"text": prompt}]}],

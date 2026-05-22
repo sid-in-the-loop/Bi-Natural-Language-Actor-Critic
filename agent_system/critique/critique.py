@@ -14,18 +14,12 @@ import threading
 import time
 import random
 from dotenv import load_dotenv
-from google import genai
-from google.genai import types
-import google.generativeai as generativeai
 
-
-# COMMENTED OUT: Gemini API initialization (not needed for trajectory collection)
-# MODEL_ID = "gemini-2.5-flash"
-# # Load environment variables from keys.env file
-# load_dotenv(os.path.join(os.path.dirname(__file__), 'keys.env'))
-# GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-# generativeai.configure(api_key=GEMINI_API_KEY)
-# client = genai.Client(api_key=GEMINI_API_KEY)
+# The critique path (used when env.use_critique=True) historically called Gemini to
+# generate trajectory critiques. The client init is left disabled so trajectory
+# collection runs without requiring a Gemini key; downstream callers tolerate the
+# resulting empty critique strings. To re-enable, install `google-genai` and
+# initialize a client here.
 MODEL_ID = None
 GEMINI_API_KEY = None
 client = None
