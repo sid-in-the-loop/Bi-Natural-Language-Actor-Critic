@@ -308,15 +308,6 @@ env:
   use_rule_reward: False
   rule_number: 0
   rule_reward_coef: 0.1
-  belief_shaped_grpo:
-    enable: False
-    alpha: 1.0
-    max_candidates: 5
-  pure_belief_grpo:
-    enable: False
-    alpha: 1.0
-    max_candidates: 5
-
 mlmt_rl:
   enable: False
   shared_actor: True

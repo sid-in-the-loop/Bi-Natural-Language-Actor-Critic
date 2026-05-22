@@ -32,7 +32,6 @@ from agent_system.multi_turn_rollout.llm_success_evaluator import LLMSuccessEval
 from agent_system.environments import EnvironmentManagerBase
 from agent_system.critique.critique import *
 from agent_system.critique.rule_reward import *
-from agent_system.belief_calculator import BeliefCalculator
 from typing import List, Dict
 from tensordict import TensorDict
 from concurrent.futures import ThreadPoolExecutor
@@ -581,55 +580,6 @@ class TrajectoryCollector:
         except Exception as e:
             print(f"⚠️ [Logging] Failed to log trajectories: {e}")
 
-    def plot_belief_curves(self, completed_belief_trajectories):
-        """Plot belief score curves over turns for completed trajectories and return plot data."""
-        if not completed_belief_trajectories:
-            return None
-
-        # Group trajectories by episode length for plotting
-        trajectories_by_length = {}
-        for traj in completed_belief_trajectories:
-            length = traj['episode_length']
-            if length not in trajectories_by_length:
-                trajectories_by_length[length] = []
-            trajectories_by_length[length].append(traj)
-
-        # Plot curves for different episode lengths
-        plt.figure(figsize=(12, 8))
-
-        colors = ['blue', 'red', 'green', 'orange', 'purple', 'brown', 'pink', 'gray', 'olive', 'cyan']
-        plotted_lengths = []
-
-        for i, (length, trajectories) in enumerate(sorted(trajectories_by_length.items())):
-            if length in [10, 20, 30, 40, 50]:  # Only plot specified lengths
-                color = colors[i % len(colors)]
-                plotted_lengths.append(length)
-
-                # Plot multiple trajectories for this length
-                for j, traj in enumerate(trajectories[:5]):  # Plot up to 5 trajectories per length
-                    belief_scores = traj['trajectory']
-                    turns = list(range(1, len(belief_scores) + 1))
-
-                    label = f'Length {length}' if j == 0 else None
-                    alpha = 0.7 if j == 0 else 0.3  # Make first trajectory more prominent
-
-                    plt.plot(turns, belief_scores, color=color, alpha=alpha, linewidth=2 if j == 0 else 1,
-                           label=label if j == 0 else None)
-
-        if plotted_lengths:
-            plt.xlabel('Turn Number')
-            plt.ylabel('Belief Score')
-            plt.title('Belief Scores Over Turns by Episode Length')
-            plt.legend()
-            plt.grid(True, alpha=0.3)
-            plt.ylim(0, 1)  # Belief scores are typically 0-1
-
-            # Return the plot figure instead of saving
-            return plt.gcf()
-        else:
-            plt.close()
-            return None
-
     def null_feedback_multi_turn_loop(
             self,
             gen_batch: DataProto,
@@ -830,41 +780,14 @@ class TrajectoryCollector:
         episode_lengths = np.zeros(batch_size, dtype=np.int32)
         episode_rewards = np.zeros(batch_size, dtype=np.float32)
 
-        # Belief-shaped GRPO initialization
-        belief_calculator = None
-        belief_scores_accumulated = np.zeros(batch_size, dtype=np.float32)
-        previous_beliefs = [0.0] * batch_size  # Initialize with 0.0 instead of None
-        belief_scores_over_time = [[] for _ in range(batch_size)]  # Track belief scores per step per rollout
-        completed_belief_trajectories = []  # Store completed belief trajectories for plotting
-        use_pure_belief_grpo = False
+        completed_belief_trajectories = []  # Kept for back-compat with callers that still unpack a 6th element.
 
-        if hasattr(self.config.env, 'pure_belief_grpo') and self.config.env.pure_belief_grpo.get('enable', False):
-            alpha = self.config.env.pure_belief_grpo.get('alpha', 1.0)
-            max_candidates = self.config.env.pure_belief_grpo.get('max_candidates', 5)
-            print(f"🔬 INITIALIZING Pure Belief GRPO with alpha={alpha}, max_candidates={max_candidates}")
-            belief_calculator = BeliefCalculator(alpha=alpha, max_candidates=max_candidates)
-            # Set up persistent event loop for async operations
-            belief_calculator.setup_event_loop()
-            use_pure_belief_grpo = True
-            print(f"✅ Pure Belief GRPO enabled - USING ONLY BELIEF SCORES AS REWARD")
-        elif hasattr(self.config.env, 'belief_shaped_grpo') and self.config.env.belief_shaped_grpo.get('enable', False):
-            alpha = self.config.env.belief_shaped_grpo.get('alpha', 1.0)
-            max_candidates = self.config.env.belief_shaped_grpo.get('max_candidates', 5)
-            print(f"🔬 INITIALIZING Belief-shaped GRPO with alpha={alpha}, max_candidates={max_candidates}")
-            belief_calculator = BeliefCalculator(alpha=alpha, max_candidates=max_candidates)
-            # Set up persistent event loop for async operations
-            belief_calculator.setup_event_loop()
-            print(f"✅ Belief-shaped GRPO enabled - ADDING BELIEF SCORES TO TERMINAL REWARDS")
-
-        print(f"🎯 Belief calculator initialized: {belief_calculator is not None}")
-        
         # Trajectory collection loop
         # Initialize timing tracking
         step_timings = []
         total_preprocessing_time = 0.0
         total_generation_time = 0.0
         total_environment_time = 0.0
-        total_belief_time = 0.0
         total_reward_processing_time = 0.0
 
         for _step in range(self.config.env.max_steps):
@@ -949,81 +872,6 @@ class TrajectoryCollector:
             if 'question_id' in infos[0]:
                 batch.non_tensor_batch['question_id'] = np.array([info['question_id'] for info in infos], dtype=object)
 
-            # Belief-shaped GRPO: Compute and accumulate belief scores
-            if belief_calculator is not None:
-                belief_computation_start = time.time()
-                print(f"🧠 BELIEF COMPUTATION: Step {_step + 1}, active_envs={active_count}")
-                print(f"🎯 Belief mode: {'PURE BELIEF GRPO' if self.config.env.pure_belief_grpo.enable else 'BELIEF-SHAPED GRPO'}")
-                belief_scores = np.zeros(batch_size, dtype=np.float32)
-
-                # Debug: Check what data is available
-                sample_info = infos[0] if infos and len(infos) > 0 else {}
-                print(f"📋 Sample info keys: {list(sample_info.keys()) if sample_info else 'NO_INFOS'}")
-
-                # Collect batch data for belief computation
-                batch_belief_data = []
-                env_indices = []
-
-                for i in range(batch_size):
-                    if active_masks[i]:  # Only compute for active environments
-                        question = ""
-                        k_t_combined = ""
-
-                        # Extract question and evidence from current step info
-                        if 'question' in infos[i]:
-                            question = infos[i]['question']
-                        if 'K_t_combined' in infos[i]:
-                            k_t_combined = infos[i]['K_t_combined']
-
-                        if question and k_t_combined and k_t_combined.strip():
-                            batch_belief_data.append((k_t_combined, question, previous_beliefs[i]))
-                            env_indices.append(i)
-                        else:
-                            print(f"  ⏭️ Skipping env {i}: missing/invalid data (question={bool(question)}, k_t='{k_t_combined[:30] if k_t_combined else 'None'}...')")
-                            belief_scores[i] = 0.0  # Explicitly set to 0 for missing data
-
-                # Batch compute belief scores
-                if batch_belief_data:
-                    print(f"🔍 Batch computing belief for {len(batch_belief_data)} environments (step {_step + 1})...")
-                    try:
-                        # ✅ CORRECT: Use the persistent loop
-                        batch_results = belief_calculator._event_loop.run_until_complete(
-                            belief_calculator.compute_belief_scores_batch(batch_belief_data)
-                        )
-
-                        # Assign results back to belief_scores array
-                        for idx, (belief_score, metadata) in enumerate(batch_results):
-                            env_i = env_indices[idx]
-                            belief_scores[env_i] = belief_score
-                            previous_beliefs[env_i] = belief_score
-                            top_hyp = metadata.get("top_hypothesis", "unknown")
-                            confidence = metadata.get("concentration", 0.0)
-                            print(f"  ✅ Belief computed for env {env_i}: score={belief_score:.4f}, top_hyp='{top_hyp}', confidence={confidence:.4f}")
-
-                    except Exception as e:
-                        print(f"  ❌ Error in batch belief computation: {e}")
-                        # Set all active environments to 0 on error
-                        for env_i in env_indices:
-                            belief_scores[env_i] = 0.0
-
-                # Accumulate belief scores per rollout (per environment)
-                belief_scores_accumulated += belief_scores * torch_to_numpy(active_masks)
-                active_envs = active_masks.sum().item()
-                print(f"📊 Belief accumulation: {active_envs} active rollouts, per-rollout accumulated: {belief_scores_accumulated}")
-
-                # Track belief scores over time for plotting
-                for i in range(batch_size):
-                    if active_masks[i]:
-                        belief_scores_over_time[i].append(float(belief_scores[i]))
-
-                # Add belief scores to the batch for logging
-                batch.non_tensor_batch['belief_scores'] = belief_scores
-                belief_time = time.time() - belief_computation_start
-                total_belief_time += belief_time
-                print(f"⏱️ Belief computation took {belief_time:.3f}s")
-            else:
-                print(f"🤔 No belief calculator for step {_step + 1}")
-
             # Measure reward processing time
             reward_processing_start = time.time()
 
@@ -1038,9 +886,7 @@ class TrajectoryCollector:
             # Update episode lengths for active environments
             batch_list: list[dict] = to_list_of_dict(batch)
 
-            # Attach belief accumulation per-env so downstream reward path can see it
             for i in range(batch_size):
-                batch_list[i]['belief_scores_accumulated'] = float(belief_scores_accumulated[i])
                 total_batch_list[i].append(batch_list[i])
                 total_infos[i].append(infos[i])
 
@@ -1055,20 +901,6 @@ class TrajectoryCollector:
 
             # Update done states
             is_done = np.logical_or(is_done, dones)
-                
-            # Reset previous_beliefs for newly completed environments and store belief trajectories
-            if belief_calculator is not None:
-                for i in range(batch_size):
-                    if dones[i]:  # This environment just completed
-                        previous_beliefs[i] = 0.0  # Reset for potential reuse
-                        # Store completed belief trajectory for plotting
-                        if belief_scores_over_time[i]:  # Only if we have belief data
-                            completed_belief_trajectories.append({
-                                'trajectory': belief_scores_over_time[i].copy(),
-                                'final_belief': belief_scores_accumulated[i],
-                                'episode_length': len(belief_scores_over_time[i])
-                            })
-                        belief_scores_over_time[i] = []  # Reset for potential reuse
                 
             # Update observations for next step
             obs = next_input
@@ -1086,92 +918,18 @@ class TrajectoryCollector:
         print(f"Preprocessing: {total_preprocessing_time:.3f}s")
         print(f"Generation: {total_generation_time:.3f}s")
         print(f"Environment: {total_environment_time:.3f}s")
-        print(f"Belief: {total_belief_time:.3f}s")
         print(f"Reward processing: {total_reward_processing_time:.3f}s")
         # Calculate percentages
         if total_trajectory_time > 0:
             preprocessing_pct = (total_preprocessing_time / total_trajectory_time) * 100
             generation_pct = (total_generation_time / total_trajectory_time) * 100
             env_step_pct = (total_environment_time / total_trajectory_time) * 100
-            belief_pct = (total_belief_time / total_trajectory_time) * 100
             reward_pct = (total_reward_processing_time / total_trajectory_time) * 100
             print(".1f")
             print(".1f")
             print(".1f")
             print(".1f")
             print(".1f")
-        # Belief GRPO: Handle reward computation
-        if belief_calculator is not None:
-            if use_pure_belief_grpo:
-                # Pure Belief GRPO: Replace rewards entirely with belief scores
-                original_rewards = episode_rewards.copy()
-                episode_rewards = belief_scores_accumulated.copy()
-                print(f"Pure Belief GRPO: REPLACING all rewards with accumulated belief scores!")
-                print(f"  Original rewards: {original_rewards}")
-                print(f"  Per-rollout belief scores: {belief_scores_accumulated}")
-                print(f"  Final rewards (pure belief): {episode_rewards}")
-            else:
-                # Belief-shaped GRPO: Add/subtract belief scores based on correctness
-                # episode_rewards contains task rewards (0/1 for wrong/correct)
-                # Store original task rewards for logging
-                original_task_rewards = episode_rewards.copy()
-
-                # Add/subtract belief scores based on correctness
-                belief_modifiers = np.zeros_like(belief_scores_accumulated)
-                for i in range(len(episode_rewards)):
-                    if original_task_rewards[i] > 0:  # Correct answer
-                        belief_modifiers[i] = belief_scores_accumulated[i]
-                        episode_rewards[i] += belief_scores_accumulated[i]
-                    else:  # Wrong answer
-                        belief_modifiers[i] = -belief_scores_accumulated[i]
-                        episode_rewards[i] -= belief_scores_accumulated[i]
-
-                # Store pre-normalization rewards for logging
-                pre_norm_rewards = episode_rewards.copy()
-
-                # Normalize to [-1, 1] range to control variance
-                max_expected_range = 10.0  # Expected max belief score accumulation
-                episode_rewards = np.clip(episode_rewards, -max_expected_range, max_expected_range)
-                episode_rewards = episode_rewards / max_expected_range
-
-                print(f"Belief-shaped GRPO: Add/subtract belief scores based on correctness")
-                print(f"  Original task rewards: {original_task_rewards}")
-                print(f"  Belief modifiers: {belief_modifiers}")
-                print(f"  Pre-normalization rewards: {pre_norm_rewards}")
-                print(f"  Final rewards (normalized to [-1,1]): {episode_rewards}")
-
-                # Compute and log GRPO advantages for sample groups
-                group_size = 8  # GRPO group size
-                num_groups = len(episode_rewards) // group_size
-
-                if num_groups > 0:
-                    # Show advantages for first group
-                    group_rewards = episode_rewards[:group_size]
-                    group_mean = np.mean(group_rewards)
-                    group_std = np.std(group_rewards) + 1e-6  # Add epsilon for stability
-                    group_advantages = (group_rewards - group_mean) / group_std
-
-                    print(f"🎯 Belief-Shaped GRPO Advantages (Group 1, {group_size} trajectories):")
-                    print(f"  Group rewards: {group_rewards}")
-                    print(f"  Group mean: {group_mean:.3f}, std: {group_std:.3f}")
-                    print(f"  GRPO advantages: {group_advantages}")
-
-                    # Compare with what vanilla GRPO would give (using original task rewards)
-                    original_group_rewards = original_task_rewards[:group_size]
-                    orig_mean = np.mean(original_group_rewards)
-                    orig_std = np.std(original_group_rewards) + 1e-6
-                    orig_advantages = (original_group_rewards - orig_mean) / orig_std
-
-                    print(f"🔄 Vanilla GRPO Advantages (same group, original rewards only):")
-                    print(f"  Original rewards: {original_group_rewards}")
-                    print(f"  GRPO advantages: {orig_advantages}")
-
-            # Store accumulated belief scores for debugging/logging purposes
-            # Note: Belief scores are already incorporated into episode_rewards above
-            # Also propagated per-timestep in total_batch_list entries
-            if 'belief_scores_accumulated' not in batch.non_tensor_batch:
-                batch.non_tensor_batch['belief_scores_accumulated'] = belief_scores_accumulated
-        
         success: Dict[str, np.ndarray] = envs.success_evaluator(
                     total_infos=total_infos,
                     total_batch_list=total_batch_list,

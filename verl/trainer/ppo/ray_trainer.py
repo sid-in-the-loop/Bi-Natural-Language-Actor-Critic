@@ -1595,27 +1595,6 @@ class RayPPOTrainer:
                 # --- MODIFICATION: BOLD PPRWINT REWARD ---
                 print(f"\033[1m🚀 [{prefix_str.upper()}] STEP MEAN REWARD: {rewards_array.mean():.4f}\033[0m")
 
-        belief_scores = None
-        mode = None
-        if hasattr(self.config.env, "belief_shaped_grpo") and self.config.env.belief_shaped_grpo.get("enable", False):
-            belief_scores = batch.non_tensor_batch.get("belief_scores_accumulated", None)
-            mode = "shaped"
-        elif hasattr(self.config.env, "pure_belief_grpo") and self.config.env.pure_belief_grpo.get("enable", False):
-            belief_scores = batch.non_tensor_batch.get("belief_scores_accumulated", None)
-            mode = "pure"
-
-        if belief_scores is not None:
-            belief_scores = np.array(belief_scores)
-            response_mask = batch.batch["response_mask"]
-            response_lengths = response_mask.sum(dim=-1)
-            for i, resp_len in enumerate(response_lengths):
-                if resp_len > 0 and i < len(belief_scores):
-                    if mode == "pure":
-                        batch.batch["token_level_scores"][i, resp_len - 1] = belief_scores[i]
-                    else:
-                        batch.batch["token_level_scores"][i, resp_len - 1] += belief_scores[i]
-            print(f"📊 Applied belief scores to token_level_scores (mode={mode}, total={belief_scores.sum():.4f})")
-
         if (self.score_mode_enabled or self.binac_enabled) and turn_tensor is not None:
             score_metrics = self._apply_score_objective(
                 batch,
@@ -2118,27 +2097,6 @@ class RayPPOTrainer:
                 # TODO: implement actual tflpo and theoretical tflpo
                 n_gpus = self.resource_pool_manager.get_n_gpus()
                 metrics.update(compute_throughout_metrics(batch=batch, timing_raw=timing_raw, n_gpus=n_gpus))
-
-                # Log belief curves to wandb if available
-                if hasattr(self, 'traj_collector') and belief_trajectories:
-                    try:
-                        plot_figure = self.traj_collector.plot_belief_curves(belief_trajectories)
-                        if plot_figure is not None and "wandb" in self.logger.logger:
-                            import wandb
-                            # Convert matplotlib figure to wandb Image
-                            import io
-                            buf = io.BytesIO()
-                            plot_figure.savefig(buf, format='png', dpi=1200, bbox_inches='tight')
-                            buf.seek(0)
-                            plot_figure.close()
-
-                            # Log to wandb
-                            self.logger.logger["wandb"]._get_logger().log({
-                                "belief_curves": wandb.Image(buf, caption=f"Belief scores over turns (step {self.global_steps})")
-                            }, step=self.global_steps)
-                            buf.close()
-                    except Exception as e:
-                        print(f"Warning: Failed to log belief curves to wandb: {e}")
 
                 # TODO: make a canonical logger that supports various backend
                 logger.log(data=metrics, step=self.global_steps)
