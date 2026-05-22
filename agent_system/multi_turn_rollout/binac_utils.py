@@ -118,9 +118,6 @@ def prepare_binac_code_feedback_prompt(question, z_solution):
 def prepare_binac_code_refinement_prompt(question, z_solution, g_feedback):
     return CODE_TURN3_TEMPLATE.format(question=question, z_solution=z_solution, g_feedback=g_feedback)
 
-def compute_binac_bi_level_reward(task_reward, vl_x_g, vl_star_x_g=0.0, lambda_coef=0.1):
-    return task_reward + lambda_coef * (vl_x_g - vl_star_x_g)
-
 def apply_symmetric_reaping(rewards):
     if isinstance(rewards, torch.Tensor):
         return torch.where(rewards > 0, torch.ones_like(rewards), -torch.ones_like(rewards))

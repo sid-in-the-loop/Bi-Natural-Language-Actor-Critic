@@ -1731,8 +1731,13 @@ class TrajectoryCollector:
             t2_list[i]['value_text'] = value_texts[i]
             t2_list[i]['llm_success'] = float(llm_turn3_scores[i]) # Turn 2 is judged by Turn 3 outcome
             
-            # Use LLM Judge score for primary accuracy logging
-            # Apply Contrastive Reward Equation for High-Level (Guider) update: (1+lambda)*R_curr - lambda*R_ref
+            # Bi-NAC critic (Turn 2) contrastive reward per Eq. 6 / Algorithm 1 line 25:
+            #     G_phi ∝ (1+lambda) * R(x, y_1)  -  lambda * R(x, y_1*)
+            # where R is the verifiable task reward, y_1 is the refined response from the
+            # current actor pi_theta^L, and y_1* is the refined response from the reference
+            # actor pi_{theta^k}^L (theta^k = recent checkpoint, refreshed every reg_gap
+            # steps in ray_trainer._sync_ref_policy). When reg is disabled, we fall back
+            # to the raw Turn-3 reward, recovering vanilla GRPO behaviour for the critic.
             if reg_ref_solver_wg is not None:
                 reg_lambda = self.binac_cfg.get('reg_lambda', 1.0)
                 contrastive_reward = (1.0 + reg_lambda) * llm_turn3_scores[i] - (reg_lambda * score_ref_rewards[i])
