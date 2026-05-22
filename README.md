@@ -36,10 +36,9 @@ This installs both the vendored `verl` framework and the `agent_system` package 
 
 ## Data preparation
 
-We use **DAPO-Math-17k** for training and **MATH-500** for evaluation. Each preprocessing script writes a parquet file with the canonical schema `{data_source, prompt: [{role, content}], ability, reward_model: {style, ground_truth}, extra_info}`.
+**MATH-500** is used for evaluation. Each preprocessing script writes a parquet file with the canonical schema `{data_source, prompt: [{role, content}], ability, reward_model: {style, ground_truth}, extra_info}`.
 
 ```bash
-python examples/binac_data_preprocess/dapo.py     --local_dir data/math/dapo
 python examples/binac_data_preprocess/math_500.py --local_dir data/math/math500
 ```
 
