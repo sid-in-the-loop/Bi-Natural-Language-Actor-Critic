@@ -1,6 +1,6 @@
 # Bi-NAC: Bilevel Natural Language Actor-Critic
 
-This is the official implementation of **"RL with Learnable Textual Feedback: A Bilevel Approach"** (Singh\*, Sredharan\*, Chakraborty, Bedi — ICML 2026 / PMLR 306).
+This is the official implementation of **"RL with Learnable Textual Feedback: A Bilevel Approach"** (Singh\*, Sredharan\*, Chakraborty, Bedi — ICML 2026).
 
 [![Paper](https://img.shields.io/badge/arXiv-TBD-b31b1b.svg)](https://arxiv.org/abs/TBD)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
