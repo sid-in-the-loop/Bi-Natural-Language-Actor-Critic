@@ -27,7 +27,7 @@ The contrastive reward is implemented at [`agent_system/multi_turn_rollout/rollo
 ## Installation
 
 ```bash
-git clone <repo-url>
+git clone https://github.com/sid-in-the-loop/Bi-Natural-Language-Actor-Critic.git
 cd Bi-Natural-Language-Actor-Critic
 ./install.sh
 ```
