@@ -375,27 +375,3 @@ mlmt_rl:
         Please carefully check the reasoning, correct any mistakes if they exist,
         and rewrite the full solution.
 
-hierarchical:
-  enabled: False
-  logging_enabled: False
-  experiment_id: "exp00" # Placeholder for experiment ID
-  context_source: none # none | pretrained | sft
-  num_context_samples: 1 # k in the paper
-  max_prompt_tokens: 2048 # Max total tokens (prompt + context)
-  ll_trainable: True # Whether the lower-level model is trainable
-  hl_model:
-    path: null # Path to the higher-level model checkpoint
-    tokenizer_path: null
-    device: auto # Device for the HL model (e.g., "cuda", "cpu", "auto")
-    trust_remote_code: False
-    max_new_tokens: 256 # Max tokens for context generation
-    temperature: 0.7
-    top_p: 0.95
-    top_k: 0
-    do_sample: True
-  kl_max:
-    enabled: False
-    lambda_coef: 0.0 # Lambda coefficient for KL-max reward
-    clip_tau: 10.0 # Tau' for clipping delta_logp
-    reference_prior: none # none | frozen_initial_ll | empty_context_ll_snapshot
-    reference_model_path: null # Path to the reference model for KL-max

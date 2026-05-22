@@ -66,7 +66,6 @@ from gigpo import core_gigpo
 
 from agent_system.multi_turn_rollout import TrajectoryCollector, adjust_batch
 
-from verl.trainer.hierarchical.context_manager import HierarchicalContextManager, HierarchicalLogger
 
 WorkerType = Type[Worker]
 
@@ -640,17 +639,6 @@ class RayPPOTrainer:
         self._validate_config()
         self._create_dataloader(train_dataset, val_dataset, collate_fn, train_sampler)
 
-        from pathlib import Path
-        # Hierarchical HICRL Integration
-        self.hierarchical_manager = HierarchicalContextManager(config.get('hierarchical'), self.tokenizer)
-        self.hierarchical_logger = HierarchicalLogger(
-            config.get('hierarchical'),
-            model_name=Path(config.actor_rollout_ref.model.path).name,
-            experiment_name=config.trainer.experiment_name,
-            tokenizer=self.tokenizer,
-            repeat_n=config.actor_rollout_ref.rollout.n
-        )
-
     def _validate_config(self):
         config = self.config
         # number of GPUs total
@@ -1050,10 +1038,6 @@ class RayPPOTrainer:
                 non_tensor_batch_keys=non_tensor_batch_keys_to_pop,
             )
 
-            # Hierarchical HICRL Integration: Inject context and manage tokens
-            if self.hierarchical_manager.enabled:
-                test_gen_batch = self.hierarchical_manager.prepare_batch(test_gen_batch, split="val")
-
             test_gen_batch.meta_info = {
                 "eos_token_id": self.tokenizer.eos_token_id,
                 "pad_token_id": self.tokenizer.pad_token_id,
@@ -1111,10 +1095,6 @@ class RayPPOTrainer:
                     print(f"   Range: [{min_reward:.2f}, {max_reward:.2f}]")
                     print(f"   Std: {std_reward:.3f}")
 
-            # Hierarchical HICRL Integration: Log detailed samples
-            if self.hierarchical_logger.enabled:
-                self.hierarchical_logger.log_batch(split="val", batch=test_batch, step=self.global_steps)
-
             scores = reward_tensor.sum(-1).cpu().tolist()
             sample_scores.extend(scores)
 
@@ -1151,9 +1131,6 @@ class RayPPOTrainer:
 
         for k, v in success_rate.items():
             metric_dict[f'val/{k}'] = v
-
-        # Hierarchical HICRL Integration: Log validation metrics
-        self.hierarchical_logger.log_metrics(metric_dict)
 
         return metric_dict
 
@@ -1659,27 +1636,6 @@ class RayPPOTrainer:
         )
         local_metrics.update(self._prefix_metrics(invalid_metrics, prefix))
 
-        if self.hierarchical_manager.enabled and self.config.hierarchical.kl_max.enabled:
-            kl_cfg = self.config.hierarchical.kl_max
-            if "old_log_probs" in batch.batch and "ref_log_prob" in batch.batch:
-                response_mask = batch.batch["response_mask"]
-                logp_ctx = (batch.batch["old_log_probs"] * response_mask).sum(-1)
-                logp_noctx = (batch.batch["ref_log_prob"] * response_mask).sum(-1)
-                delta_logp = logp_ctx - logp_noctx
-                
-                tau_prime = kl_cfg.get("clip_tau", 10.0)
-                lambda_coef = kl_cfg.get("lambda_coef", 0.0)
-                clipped_delta = torch.clamp(delta_logp, max=tau_prime)
-                
-                response_lengths = response_mask.sum(-1).long()
-                for i in range(len(batch.batch)):
-                    last_idx = response_lengths[i] - 1
-                    if last_idx >= 0:
-                        batch.batch["token_level_scores"][i, last_idx] += lambda_coef * clipped_delta[i]
-
-        if self.hierarchical_logger.enabled:
-            self.hierarchical_logger.log_batch(split="train", batch=batch, step=self.global_steps)
-
         if self.config.algorithm.use_kl_in_reward:
             batch, kl_metrics = apply_kl_penalty(batch, kl_ctrl=self.kl_ctrl_in_reward, kl_penalty=self.config.algorithm.kl_penalty)
             local_metrics.update(self._prefix_metrics(kl_metrics, prefix))
@@ -1743,7 +1699,7 @@ class RayPPOTrainer:
 
         print(f"🚀 Training {prefix or 'actor'} with {adv_estimator} algorithm")
 
-        if self.use_critic and (not self.hierarchical_manager.enabled or self.hierarchical_manager.ll_trainable):
+        if self.use_critic:
             with _timer("update_critic", timing_raw):
                 update_start = time.time()
                 critic_output = self.critic_wg.update_critic(batch)
@@ -1752,14 +1708,13 @@ class RayPPOTrainer:
                 print(f"⏱️ Critic Update took {time.time() - update_start:.2f}s")
 
         if self.config.trainer.critic_warmup <= self.global_steps:
-            if not self.hierarchical_manager.enabled or self.hierarchical_manager.ll_trainable:
-                with _timer("update_actor", timing_raw):
-                    update_start = time.time()
-                    batch.meta_info["multi_turn"] = self.config.actor_rollout_ref.rollout.multi_turn.enable
-                    actor_output = actor_wg.update_actor(batch)
-                    actor_output_metrics = reduce_metrics(actor_output.meta_info["metrics"])
-                    print(f"⏱️ Actor Update took {time.time() - update_start:.2f}s")
-                local_metrics.update(self._prefix_metrics(actor_output_metrics, prefix))
+            with _timer("update_actor", timing_raw):
+                update_start = time.time()
+                batch.meta_info["multi_turn"] = self.config.actor_rollout_ref.rollout.multi_turn.enable
+                actor_output = actor_wg.update_actor(batch)
+                actor_output_metrics = reduce_metrics(actor_output.meta_info["metrics"])
+                print(f"⏱️ Actor Update took {time.time() - update_start:.2f}s")
+            local_metrics.update(self._prefix_metrics(actor_output_metrics, prefix))
 
         return local_metrics, reward_extra_infos_dict, batch, value_training_samples
 
@@ -1963,9 +1918,6 @@ class RayPPOTrainer:
 
         self.global_steps = 0
 
-        # Hierarchical HICRL Integration: Log run metadata
-        self.hierarchical_logger.log_run_meta(self.config)
-
         # load checkpoint before doing anything
         self._load_checkpoint()
 
@@ -2012,10 +1964,6 @@ class RayPPOTrainer:
                     batch_keys=batch_keys_to_pop,
                     non_tensor_batch_keys=non_tensor_batch_keys_to_pop,
                 )
-
-                # Hierarchical HICRL Integration: Inject context and manage tokens
-                if self.hierarchical_manager.enabled:
-                    gen_batch = self.hierarchical_manager.prepare_batch(gen_batch, split="train")
 
                 if self.reg_enabled and self.global_steps % self.reg_gap == 0:
                     if self.use_reference_policy:
