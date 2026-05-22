@@ -15,9 +15,9 @@ from typing import Dict, List, Tuple
 import openai
 from openai import OpenAI
 
-# CMU Gateway configuration
+# CMU Gateway configuration. Set CMU_GATEWAY_API_KEY in your environment; no default is shipped.
 CMU_GATEWAY_BASE_URL = "https://ai-gateway.andrew.cmu.edu"
-GATEWAY_API_KEY = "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"
+GATEWAY_API_KEY = os.getenv("CMU_GATEWAY_API_KEY", "")
 MODEL_NAME = "gpt-5-mini"
 
 def get_cmu_client():
