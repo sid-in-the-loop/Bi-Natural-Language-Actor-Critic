@@ -67,16 +67,7 @@ Each launcher takes an optional model path and save directory as positional argu
 
 ## Citation
 
-```bibtex
-@inproceedings{singh2026rl,
-  title     = {RL with Learnable Textual Feedback: A Bilevel Approach},
-  author    = {Singh, Utsav and Sredharan, Sidhaarth and Chakraborty, Souradip and Bedi, Amrit Singh},
-  booktitle = {Proceedings of the 43rd International Conference on Machine Learning},
-  series    = {PMLR},
-  volume    = {306},
-  year      = {2026},
-}
-```
+Citation info will be added once the arXiv preprint is live.
 
 ## License
 
